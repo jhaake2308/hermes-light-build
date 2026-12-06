@@ -1,0 +1,111 @@
+name: hermes-light-build
+
+# Light/remote-only Windows client. Build driver: upstream scripts/bundles/desktop.py
+# (--variant light). Target: --dir (win-unpacked, portable EXE) — NOT msix:
+# upstream msix has a Windows 11 22H2 minVersion floor and is unsigned; this
+# client is Windows 10.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM_REPO: https://github.com/NousResearch/hermes-agent.git
+  UPSTREAM_TAG: v0.23.6
+
+jobs:
+  smoke:
+    # Cheap ubuntu job: catch toolchain/lockfile errors in ~10 min instead of
+    # after 90 min of billable Windows minutes.
+    name: smoke (ubuntu, gratis)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Clone upstream tag (shallow)
+        run: git clone --depth 1 --branch "$UPSTREAM_TAG" "$UPSTREAM_REPO" src
+
+      - name: Assert light variant is a first-class option
+        working-directory: src
+        run: python3 scripts/bundles/desktop.py --help | tee /dev/stderr | grep -q "light"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+
+      - name: Install pnpm 12
+        run: npm install -g pnpm@12
+
+      - name: pnpm install --frozen-lockfile
+        working-directory: src
+        run: pnpm install --frozen-lockfile
+
+  build:
+    name: build light (windows)
+    needs: smoke
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      ELECTRON_BUILDER_CACHE: ${{ github.workspace }}\.cache\electron-builder
+    steps:
+      - name: Exclude build paths from Defender scanning
+        shell: powershell
+        run: |
+          foreach ($p in @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP)) {
+            try { Add-MpPreference -ExclusionPath $p } catch { Write-Host "exclusion failed: $p" }
+          }
+
+      - name: Restore dependency caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/desktop-inputs
+            .cache/electron-builder
+          key: light-deps-v1-v0.23.6
+          restore-keys: |
+            light-deps-v1-
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Clone upstream tag (shallow)
+        shell: bash
+        run: git clone --depth 1 --branch "$UPSTREAM_TAG" "$UPSTREAM_REPO" src
+
+      - name: Prepare (deps, electron archive, native probe)
+        shell: bash
+        run: |
+          SHA=$(git -C src rev-parse HEAD)
+          echo "building upstream commit $SHA"
+          python src/scripts/bundles/desktop.py \
+            --commit "$SHA" --variant light --prepare-only \
+            --work "$RUNNER_TEMP/desktop-job" --cache "$GITHUB_WORKSPACE/.cache/desktop-inputs"
+
+      - name: Build (light, dir target)
+        shell: bash
+        run: |
+          python src/scripts/bundles/desktop.py \
+            --prepared "$RUNNER_TEMP/desktop-job/prepared.json" \
+            --variant light -- --dir
+
+      - name: Package win-unpacked as portable zip
+        shell: powershell
+        run: |
+          $src = "src/apps/desktop/release/win-unpacked"
+          if (-not (Test-Path $src)) { Get-ChildItem -Recurse src/apps/desktop/release | Select-Object FullName; throw "win-unpacked not found" }
+          $sha = (git -C src rev-parse --short HEAD).Trim()
+          $out = "hermes-light-$sha.zip"
+          Compress-Archive -Path "$src/*" -DestinationPath $out -Force
+          "ARTIFACT_PATH=$out" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hermes-light-zip
+          path: hermes-light-*.zip
+          compression-level: 0
+          retention-days: 14
