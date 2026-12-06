@@ -36,8 +36,12 @@ jobs:
         with:
           node-version: 26
 
-      - name: Install pnpm 12
-        run: npm install -g pnpm@12
+      - name: Install pinned pnpm (pm/lock.json)
+        working-directory: src
+        run: |
+          PIN=$(node -e "console.log(require('./pm/lock.json').packages.pnpm.version)")
+          echo "pinned pnpm: $PIN"
+          npm install -g pnpm@"$PIN"
 
       - name: pnpm install --frozen-lockfile
         working-directory: src
