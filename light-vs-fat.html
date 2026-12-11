@@ -1,0 +1,76 @@
+<div class="wrap">
+  <h1>Hermes Desktop <span class="dim">Fat vs Light</span></h1>
+  <p class="meta">Gemessen 06.12.2026 auf dem Win10-Client (Build 19045) · Light-Build <code>hermes-light-a6d60ed</code> (upstream v0.23.6, <code>--variant light --dir</code>) gegen N100-Gateway via <code>https://hermes.haake.io</code></p>
+
+  <div class="hero">
+    <div class="ram">
+      <div class="ram-row">
+        <span class="lbl fat">Fat</span>
+        <div class="bar"><div class="fill fat" style="width:100%">7.500 MB <span class="sub">(dokumentiert)</span></div></div>
+      </div>
+      <div class="ram-row">
+        <span class="lbl light">Light</span>
+        <div class="bar"><div class="fill light" style="width:10.7%">799 MB <span class="sub">(gemessen, 5 Prozesse)</span></div></div>
+      </div>
+      <p class="verdict">≈ 9× weniger RAM · <strong class="good">−89 %</strong></p>
+    </div>
+  </div>
+
+  <table>
+    <thead><tr><th>Kriterium</th><th>Fat-Client</th><th>Light-Client</th></tr></thead>
+    <tbody>
+      <tr><td>RAM (5 Prozesse)</td><td class="bad">7–8 GB <span class="src">dokumentiert</span></td><td class="good">799 MB <span class="src">gemessen</span></td></tr>
+      <tr><td>Lokales Backend</td><td class="bad"><code>python.exe</code> läuft als eigener Prozess</td><td class="good"><code>python.exe läuft: False</code> <span class="src">gemessen</span></td></tr>
+      <tr><td>Lokale Runtime (<code>tools/</code>, <code>installs/</code>)</td><td class="bad">Python-venv + Node + Tools heruntergeladen</td><td class="good">Verzeichnisse existieren nicht <span class="src">gemessen</span></td></tr>
+      <tr><td>Disk-Fußabdruck</td><td class="dim">Checkout + venv + PortableGit + Node — vor Löschung nicht vermessen</td><td>2,1 GB entpackt / 188 MB ZIP <span class="src">gemessen</span></td></tr>
+      <tr><td>Windows-Kompatibilität</td><td class="dim">offizielle MSIX-Route: Win11-22H2-Floor (minVersion 22621)</td><td class="good">läuft auf Win10 22H2 (Build 19045)</td></tr>
+      <tr><td>Agent-Logik</td><td class="dim">lokal (2. Hermes-Instanz möglich)</td><td class="good">per Design ausgeschlossen — nur Remote-Gateway</td></tr>
+      <tr><td>Update</td><td class="dim">App-Update / Neuaufsetzen der Toolchain</td><td class="good">GitHub-Actions-Run: 4:43 min, 1 YAML-Edit pro Upstream-Tag</td></tr>
+    </tbody>
+  </table>
+
+  <div class="cards">
+    <div class="card">
+      <h3>Warum das so ist</h3>
+      <p>Light skippt beim Build den kompletten Python-Payload, TUI, Web und Webapp — der Driver-Code bestätigt: <code>if variant != "light"</code>. Das Ergebnis ist ein reiner Electron-Client.</p>
+    </div>
+    <div class="card">
+      <h3>Warum die Route sicher ist</h3>
+      <p>Code kommt byte-identisch aus dem offiziellen <code>NousResearch/hermes-agent</code>-Tag, gebaut auf GitHub-Infrastruktur. Die einzige eigene Datei ist die auditierbare Workflow-YAML.</p>
+    </div>
+    <div class="card">
+      <h3>Gateway bleibt Source of Truth</h3>
+      <p>Sessions, Memory, Skills, Cron, Messenger laufen unverändert im Docker-Container auf dem N100 — der Client ist nur ein Fenster.</p>
+    </div>
+  </div>
+
+  <p class="foot">Quellen: Skill <code>hermes-desktop-light-build</code> (Run-Logs, Messwerte Julius 06.12.) · <code>hermes_cli/uninstall.py</code>/<code>desktop-uninstall.ts</code> für die Entsorgungsroute</p>
+</div>
+
+<style>
+.wrap { color: var(--foreground); max-width: 960px; }
+h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+.dim { color: var(--muted-foreground); font-weight: 400; }
+.meta { color: var(--muted-foreground); font-size: .8rem; margin: 0 0 1rem; }
+.hero { margin: 0 0 1rem; }
+.ram-row { display: flex; align-items: center; gap: .75rem; margin: .4rem 0; }
+.lbl { width: 3.2rem; font-size: .8rem; text-align: right; flex-shrink: 0; }
+.bar { flex: 1; height: 1.6rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+.fill { height: 100%; display: flex; align-items: center; padding-left: .5rem; font-size: .78rem; color: #fff; white-space: nowrap; }
+.fill.fat { background: color-mix(in srgb, var(--muted-foreground) 65%, transparent); }
+.fill.light { background: var(--accent); }
+.fill .sub { opacity: .75; font-size: .68rem; margin-left: .35rem; }
+.verdict { margin: .5rem 0 0; font-size: .85rem; color: var(--muted-foreground); }
+.good { color: var(--accent); }
+.bad { color: var(--muted-foreground); }
+.src { color: var(--muted-foreground); font-size: .72rem; font-style: italic; margin-left: .3rem; }
+table { border-collapse: collapse; width: 100%; font-size: .82rem; margin: 0 0 1rem; }
+th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--muted-foreground); font-weight: 600; font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; }
+code { font-size: .78rem; background: var(--card); border: 1px solid var(--border); border-radius: 3px; padding: 0 .25rem; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: .75rem; }
+.card { border: 1px solid var(--border); border-radius: 6px; padding: .75rem .9rem; background: var(--card); }
+.card h3 { font-size: .85rem; margin: 0 0 .35rem; }
+.card p { font-size: .78rem; color: var(--muted-foreground); margin: 0; line-height: 1.45; }
+.foot { color: var(--muted-foreground); font-size: .72rem; margin: 1rem 0 0; }
+</style>
