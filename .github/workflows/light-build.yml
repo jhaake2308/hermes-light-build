@@ -15,7 +15,7 @@ permissions:
 
 env:
   UPSTREAM_REPO: https://github.com/NousResearch/hermes-agent.git
-  UPSTREAM_TAG: v0.23.6
+  UPSTREAM_TAG: v1.0.2
 
 jobs:
   smoke:
@@ -68,7 +68,7 @@ jobs:
           path: |
             .cache/desktop-inputs
             .cache/electron-builder
-          key: light-deps-v1-v0.23.6
+          key: light-deps-v1-v1.0.2
           restore-keys: |
             light-deps-v1-
 
