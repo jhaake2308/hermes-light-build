@@ -68,7 +68,7 @@ try {
         exit 0
     }
 
-    Log "Update $curSha -> $newSha: lade herunter"
+    Log "Update $curSha -> ${newSha}: lade herunter"
     $asset = $rel.assets | Where-Object { $_.name -eq "hermes-light-$newSha.zip" }
     $sums  = $rel.assets | Where-Object { $_.name -eq 'sha256sums.txt' }
     if (-not $asset -or -not $sums) { throw "Release $($rel.tag_name) hat keine erwarteten Assets" }
