@@ -1,0 +1,99 @@
+# update_and_start.ps1 — Hermes light client: silent auto-update + start.
+#
+# Lives NEXT TO the hermes-light-<sha> folders. On every start it compares
+# the installed build (folder name, pinned via current.txt) against the
+# latest GitHub release (token-free public repo), updates if needed, then
+# starts the client.
+#
+# Design rules:
+# - fail-open: any error -> start the installed version (network down,
+#   rate limit, GitHub down: the client ALWAYS starts)
+# - verify: downloaded zip is checked against the release sha256sums.txt
+# - no elevation, no background process, one GitHub request per start
+# - everything logged to update_log.txt next to the folders
+
+$ProgressPreference = 'SilentlyContinue'
+$ErrorActionPreference = 'Stop'
+
+$Root    = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Repo    = 'jhaake2308/hermes-light-build'
+$ExeName = 'Hermes.exe'
+$Marker  = Join-Path $Root 'current.txt'
+$Log     = Join-Path $Root 'update_log.txt'
+
+function Log([string]$msg) {
+    try { Add-Content -Path $Log -Value ("{0}  {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $msg) } catch {}
+}
+
+function Get-CurrentDir {
+    if (Test-Path $Marker) {
+        $name = (Get-Content $Marker -TotalCount 1 | Select-Object -First 1).Trim()
+    } else {
+        $name = (Get-ChildItem $Root -Directory -Filter 'hermes-light-*' |
+                 Sort-Object LastWriteTime -Descending | Select-Object -First 1).Name
+    }
+    if (-not $name -or -not (Test-Path (Join-Path $Root $name))) {
+        throw "keine hermes-light-* Installation neben dem Skript gefunden"
+    }
+    return (Join-Path $Root $name)
+}
+
+function Start-Client([string]$dir) {
+    Start-Process -FilePath (Join-Path $dir $ExeName) -WorkingDirectory $dir
+}
+
+$cur = $null
+try {
+    $cur = Get-CurrentDir
+    $curSha = (Split-Path $cur -Leaf) -replace '^hermes-light-', ''
+
+    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -TimeoutSec 20
+    $newSha = ($rel.tag_name) -replace '^light-', ''
+
+    if ($newSha -eq $curSha) {
+        Log "aktuell ($curSha) - starte"
+        Start-Client $cur
+        exit 0
+    }
+
+    Log "Update $curSha -> $newSha: lade herunter"
+    $asset = $rel.assets | Where-Object { $_.name -eq "hermes-light-$newSha.zip" }
+    $sums  = $rel.assets | Where-Object { $_.name -eq 'sha256sums.txt' }
+    if (-not $asset -or -not $sums) { throw "Release $($rel.tag_name) hat keine erwarteten Assets" }
+
+    $tmp = Join-Path $env:TEMP 'hermes-light-update'
+    if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+
+    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile (Join-Path $tmp $asset.name) -TimeoutSec 900
+    Invoke-WebRequest -Uri $sums.browser_download_url -OutFile (Join-Path $tmp 'sha256sums.txt') -TimeoutSec 60
+
+    $expected = ((Get-Content (Join-Path $tmp 'sha256sums.txt') | Select-Object -First 1) -split '\s+')[0].Trim().ToLower()
+    $actual   = (Get-FileHash (Join-Path $tmp $asset.name) -Algorithm SHA256).Hash.ToLower()
+    if ($expected -ne $actual) { throw "SHA256-Mismatch: $actual != $expected - Download verworfen" }
+
+    Expand-Archive -Path (Join-Path $tmp $asset.name) -DestinationPath (Join-Path $tmp 'unpacked')
+    $dest = Join-Path $Root "hermes-light-$newSha"
+    if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
+    Move-Item (Join-Path $tmp 'unpacked') $dest
+    Remove-Item $tmp -Recurse -Force
+    Set-Content -Path $Marker -Value "hermes-light-$newSha"
+
+    # alte Instanz stoppen — nur Prozesse, deren EXE unter $Root liegt
+    Get-Process -Name 'Hermes' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) } |
+        Stop-Process -Force
+    Start-Sleep -Seconds 2
+
+    Log "updated: $curSha -> $newSha - starte neue Version"
+    Start-Client $dest
+    exit 0
+}
+catch {
+    Log "FEHLER: $($_.Exception.Message)"
+    if ($cur -and (Test-Path (Join-Path $cur $ExeName))) {
+        Start-Client $cur
+        exit 0
+    }
+    exit 1
+}
