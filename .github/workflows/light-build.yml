@@ -4,10 +4,15 @@ name: hermes-light-build
 # (--variant light). Target: --dir (win-unpacked, portable EXE) — NOT msix:
 # upstream msix has a Windows 11 22H2 minVersion floor and is unsigned; this
 # client is Windows 10.
+#
+# Build trigger is deliberately PATH-RESTRICTED to this file: any other
+# commit (docs, updater scripts, publish workflow) must NOT start a ~90 min
+# Windows build. Releases are built by bumping UPSTREAM_TAG below.
 
 on:
   push:
     branches: [main]
+    paths: ['.github/workflows/light-build.yml']
   workflow_dispatch:
 
 permissions:
