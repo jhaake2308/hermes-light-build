@@ -17,7 +17,6 @@ $ErrorActionPreference = 'Stop'
 
 $Root    = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Repo    = 'jhaake2308/hermes-light-build'
-$ExeName = 'Hermes.exe'
 $Marker  = Join-Path $Root 'current.txt'
 $Log     = Join-Path $Root 'update_log.txt'
 
@@ -38,8 +37,17 @@ function Get-CurrentDir {
     return (Join-Path $Root $name)
 }
 
+function Get-ClientExe([string]$dir) {
+    # Die Binary heißt nicht fix "Hermes.exe", sondern hermes-light-<sha>.exe —
+    # die groesste .exe im Ordner ist die Haupt-Binary.
+    $exe = Get-ChildItem $dir -Filter '*.exe' |
+        Sort-Object Length -Descending | Select-Object -First 1
+    if (-not $exe) { throw "keine .exe in $dir gefunden" }
+    return $exe.FullName
+}
+
 function Start-Client([string]$dir) {
-    Start-Process -FilePath (Join-Path $dir $ExeName) -WorkingDirectory $dir
+    Start-Process -FilePath (Get-ClientExe $dir) -WorkingDirectory $dir
 }
 
 $cur = $null
@@ -51,6 +59,10 @@ try {
     $newSha = ($rel.tag_name) -replace '^light-', ''
 
     if ($newSha -eq $curSha) {
+        # Marker nachziehen, falls er (z.B. nach manueller Installation) fehlt
+        if (-not (Test-Path $Marker)) {
+            Set-Content -Path $Marker -Value (Split-Path $cur -Leaf)
+        }
         Log "aktuell ($curSha) - starte"
         Start-Client $cur
         exit 0
@@ -80,7 +92,7 @@ try {
     Set-Content -Path $Marker -Value "hermes-light-$newSha"
 
     # alte Instanz stoppen — nur Prozesse, deren EXE unter $Root liegt
-    Get-Process -Name 'Hermes' -ErrorAction SilentlyContinue |
+    Get-Process -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and $_.Path.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) } |
         Stop-Process -Force
     Start-Sleep -Seconds 2
@@ -91,7 +103,7 @@ try {
 }
 catch {
     Log "FEHLER: $($_.Exception.Message)"
-    if ($cur -and (Test-Path (Join-Path $cur $ExeName))) {
+    if ($cur -and (Get-ChildItem $cur -Filter '*.exe' -ErrorAction SilentlyContinue)) {
         Start-Client $cur
         exit 0
     }
