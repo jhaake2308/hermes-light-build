@@ -1,0 +1,57 @@
+name: publish-light-release
+
+# Publishes the hermes-light-zip artifact of a completed build run as a GitHub
+# Release. Manual gate (workflow_dispatch) — releases are only ever created by
+# CI, with a human choosing which run is ship-worthy.
+# Rationale: Actions artifacts require auth + expire after 14 days; release
+# assets on this public repo are downloadable token-free and permanent, which
+# is what the client-side updater consumes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Actions run id whose hermes-light-zip artifact to publish'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: publish release from artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download artifact from source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "${{ inputs.run_id }}" --repo "${{ github.repository }}" --name hermes-light-zip
+
+      - name: Derive sha + digest
+        id: meta
+        run: |
+          ZIP=$(ls hermes-light-*.zip)
+          SHA=$(basename "$ZIP" .zip | sed 's/^hermes-light-//')
+          DIGEST=$(sha256sum "$ZIP" | cut -d' ' -f1)
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "$DIGEST  $ZIP" > sha256sums.txt
+
+      - name: Create release (idempotent skip if exists)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "light-${{ steps.meta.outputs.sha }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "release light-${{ steps.meta.outputs.sha }} already exists — nothing to do"
+            exit 0
+          fi
+          gh release create "light-${{ steps.meta.outputs.sha }}" \
+            "${{ steps.meta.outputs.zip }}" sha256sums.txt \
+            --repo "${{ github.repository }}" \
+            --title "hermes-light ${{ steps.meta.outputs.sha }}" \
+            --notes "Light/remote-only Windows client (win-unpacked, portable).
+          Upstream tag: see workflow run ${{ inputs.run_id }}.
+          SHA256: ${{ steps.meta.outputs.digest }}"
