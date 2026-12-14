@@ -59,7 +59,9 @@ jobs:
           # schwankender Suffix wuerde Release-Namen unerkennbar aendern.
           SHA=$(git -C src rev-parse --short=8 HEAD)
           FULL=$(git -C src rev-parse HEAD)
+          VER="${LATEST#v}"
           echo "tag=$LATEST" >> "$GITHUB_OUTPUT"
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "upstream tag: $LATEST | cloned HEAD: $FULL | release target_commitish: ${TARGET:0:12}"
           if [ -n "$TARGET" ] && [ "$FULL" != "$TARGET" ]; then
@@ -110,18 +112,25 @@ jobs:
 
       - name: Prepare (deps, electron archive, native probe)
         if: steps.check.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
         shell: bash
         run: |
-          SHA=$(git -C src rev-parse HEAD)
-          echo "building upstream commit $SHA"
+          # --tag statt --commit: BuildRequest leitet die Version dann aus dem
+          # Release-Tag ab (release_version -> 1.0.3) statt aus der pyproject
+          # (0.0.0-Placeholder). Der Placeholder liess die Client-Versions-
+          # anzeige im Remote-Modus auf die Gateway-Version zurueckfallen.
+          # Genau eines von --tag/--commit ist erlaubt (desktop_prepare.py).
           python src/scripts/bundles/desktop.py \
-            --commit "$SHA" --variant light --prepare-only \
+            --tag "$TAG" --variant light --prepare-only \
             --work "$RUNNER_TEMP/desktop-job" --cache "$GITHUB_WORKSPACE/.cache/desktop-inputs"
 
       - name: Build (light, dir target)
         if: steps.check.outputs.skip != 'true'
         shell: bash
         run: |
+          # Die Version steckt im prepared Request (--tag wurde bereits im
+          # Prepare-Step gesetzt); hier nur noch Variant + Builder-Args.
           python src/scripts/bundles/desktop.py \
             --prepared "$RUNNER_TEMP/desktop-job/prepared.json" \
             --variant light -- --dir
@@ -135,25 +144,6 @@ jobs:
             .cache/desktop-inputs
             .cache/electron-builder
           key: light-deps-v1-${{ steps.check.outputs.tag }}
-
-      - name: Stamp real display version into install-stamp.json
-        if: steps.check.outputs.skip != 'true'
-        env:
-          TAG: ${{ steps.check.outputs.tag }}
-        shell: bash
-        run: |
-          # Der Build schreibt displayVersion/baseVersion=0.0.0 (Placeholder) —
-          # damit faellt die Client-Versionsanzeige im Remote-Modus (ohne
-          # identifizierbaren Stamp) auf die GATEWAY-Version zurueck und die
-          # Client-Pill spiegelt das Backend. Wir praegen die echte Release-
-          # Version ein, damit die Client-Pill die wahre Build-Version zeigt
-          # und sich von der Backend-Pill unterscheidet, bis der Client
-          # aktualisiert wurde.
-          STAMP="src/apps/desktop/release/win-unpacked/resources/install-stamp.json"
-          test -f "$STAMP"
-          VER="${TAG#v}"
-          python -c "import json,sys; p,v=sys.argv[1],sys.argv[2]; s=json.load(open(p,encoding='utf-8')); s['displayVersion']=v; s['baseVersion']=v if s.get('baseVersion') in (None,'','0.0.0') else s['baseVersion']; json.dump(s,open(p,'w',encoding='utf-8'),indent=2)" "$STAMP" "$VER"
-          grep -o '"displayVersion": *"[^"]*"' "$STAMP"
 
       - name: Package + publish release (zip, sha256sums, notes)
         if: steps.check.outputs.skip != 'true'
