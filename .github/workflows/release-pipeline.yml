@@ -136,6 +136,25 @@ jobs:
             .cache/electron-builder
           key: light-deps-v1-${{ steps.check.outputs.tag }}
 
+      - name: Stamp real display version into install-stamp.json
+        if: steps.check.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+        shell: bash
+        run: |
+          # Der Build schreibt displayVersion/baseVersion=0.0.0 (Placeholder) —
+          # damit faellt die Client-Versionsanzeige im Remote-Modus (ohne
+          # identifizierbaren Stamp) auf die GATEWAY-Version zurueck und die
+          # Client-Pill spiegelt das Backend. Wir praegen die echte Release-
+          # Version ein, damit die Client-Pill die wahre Build-Version zeigt
+          # und sich von der Backend-Pill unterscheidet, bis der Client
+          # aktualisiert wurde.
+          STAMP="src/apps/desktop/release/win-unpacked/resources/install-stamp.json"
+          test -f "$STAMP"
+          VER="${TAG#v}"
+          python -c "import json,sys; p,v=sys.argv[1],sys.argv[2]; s=json.load(open(p,encoding='utf-8')); s['displayVersion']=v; s['baseVersion']=v if s.get('baseVersion') in (None,'','0.0.0') else s['baseVersion']; json.dump(s,open(p,'w',encoding='utf-8'),indent=2)" "$STAMP" "$VER"
+          grep -o '"displayVersion": *"[^"]*"' "$STAMP"
+
       - name: Package + publish release (zip, sha256sums, notes)
         if: steps.check.outputs.skip != 'true'
         env:
