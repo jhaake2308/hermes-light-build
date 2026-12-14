@@ -12,7 +12,9 @@ name: release-pipeline
 #
 # A bump commit pushed with the default GITHUB_TOKEN does NOT trigger
 # light-build.yml (GitHub recursion guard) — intended: this workflow builds
-# itself instead of relying on the push.
+# itself instead of relying on the push. The bump commit is pulled AFTER the
+# release is published, so a lying pin (tag bumped, build failed) can't
+# persist; the next tick re-bumps as long as the release is missing.
 
 on:
   schedule:
@@ -31,11 +33,11 @@ env:
 
 jobs:
   pipeline:
-    name: check → bump → build → publish
+    name: check → build → publish → bump
     runs-on: windows-latest
     timeout-minutes: 180
     env:
-      ELECTRON_BUILDER_CACHE: ${{ github.workspace }}\.cache\electron-builder
+      ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.cache/electron-builder
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
@@ -46,10 +48,21 @@ jobs:
         run: |
           LATEST=$(gh api repos/NousResearch/hermes-agent/releases/latest --jq .tag_name)
           test -n "$LATEST"
+          # Tag kommt aus einem fremden Repo: Format hart validieren, bevor er
+          # irgendwo interpoliert oder in sed/git landet.
+          case "$LATEST" in
+            *[!A-Za-z0-9._-]*) echo "unexpected upstream tag format: $LATEST"; exit 1 ;;
+          esac
+          TARGET=$(gh api repos/NousResearch/hermes-agent/releases/latest --jq .target_commitish)
           git clone --depth 1 --branch "$LATEST" "$UPSTREAM_REPO" src
           SHA=$(git -C src rev-parse --short HEAD)
+          FULL=$(git -C src rev-parse HEAD)
           echo "tag=$LATEST" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "upstream tag: $LATEST | cloned HEAD: $FULL | release target_commitish: $TARGET"
+          if [ -n "$TARGET" ] && [ "$FULL" != "$TARGET" ]; then
+            echo "WARN: cloned HEAD differs from release target_commitish — supply-chain check manually"
+          fi
 
           if gh release view "light-$SHA" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -63,20 +76,6 @@ jobs:
           echo "pin=$PINNED" >> "$GITHUB_OUTPUT"
           echo "pinned=$PINNED, latest=$LATEST"
 
-      - name: Bump UPSTREAM_TAG + cache key in light-build.yml (if stale)
-        if: steps.check.outputs.pin != steps.check.outputs.tag
-        shell: bash
-        run: |
-          TAG="${{ steps.check.outputs.tag }}"
-          sed -i -E "s|^(  UPSTREAM_TAG:).*|\1 $TAG|" .github/workflows/light-build.yml
-          sed -i -E "s|(light-deps-v1-).*|\1$TAG|" .github/workflows/light-build.yml
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add .github/workflows/light-build.yml
-          git commit -m "bump upstream tag to $TAG (release-pipeline)"
-          git push origin main
-          echo "pin bumped to $TAG"
-
       - name: Exclude build paths from Defender scanning
         if: steps.check.outputs.skip != 'true'
         shell: powershell
@@ -85,9 +84,12 @@ jobs:
             try { Add-MpPreference -ExclusionPath $p } catch { Write-Host "exclusion failed: $p" }
           }
 
+      # restore-only: das Speichern passiert bewusst NACH dem erfolgreichen
+      # Build (Save-Step unten), damit ein fehlgeschlagener Build keinen
+      # partiellen Cache unter dem neuen Key poisonen kann.
       - name: Restore dependency caches
         if: steps.check.outputs.skip != 'true'
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: |
             .cache/desktop-inputs
@@ -119,14 +121,27 @@ jobs:
             --prepared "$RUNNER_TEMP/desktop-job/prepared.json" \
             --variant light -- --dir
 
+      - name: Save dependency caches (only after successful build)
+        if: steps.check.outputs.skip != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            .cache/desktop-inputs
+            .cache/electron-builder
+          key: light-deps-v1-${{ steps.check.outputs.tag }}
+
       - name: Package + publish release (zip, sha256sums, notes)
         if: steps.check.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+          SHA: ${{ steps.check.outputs.sha }}
         shell: bash
         run: |
+          # TAG ist formatvalidiert (check-Step), SHA ist git-Output.
+          test -n "$TAG" && test -n "$SHA"
           SRC="src/apps/desktop/release/win-unpacked"
           test -d "$SRC" || { find src/apps/desktop/release -maxdepth 2; exit 1; }
-          TAG="${{ steps.check.outputs.tag }}"
-          SHA="${{ steps.check.outputs.sha }}"
           OUT="hermes-light-$SHA.zip"
           powershell -NoProfile -Command "Compress-Archive -Path 'src/apps/desktop/release/win-unpacked/*' -DestinationPath '$OUT' -Force"
           test -f "$OUT"
@@ -144,6 +159,22 @@ jobs:
             --notes "Light/remote-only Windows client (win-unpacked, portable).
           Upstream tag: $TAG (auto-built by release-pipeline).
           SHA256: $DIGEST"
+
+      - name: Bump UPSTREAM_TAG + cache key in light-build.yml (after publish)
+        if: steps.check.outputs.pin != steps.check.outputs.tag
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+        shell: bash
+        run: |
+          # TAG ist formatvalidiert (check-Step) — sed-sicher.
+          sed -i -E "s|^(  UPSTREAM_TAG:).*|\1 $TAG|" .github/workflows/light-build.yml
+          sed -i -E "s|(light-deps-v1-).*|\1$TAG|" .github/workflows/light-build.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .github/workflows/light-build.yml
+          git commit -m "bump upstream tag to $TAG (release-pipeline)"
+          git push origin HEAD:"$GITHUB_REF_NAME"
+          echo "pin bumped to $TAG"
 
       - name: Upload artifact (14-day mirror of the release asset)
         if: steps.check.outputs.skip != 'true'
