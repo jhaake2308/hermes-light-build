@@ -156,6 +156,13 @@ jobs:
           test -n "$TAG" && test -n "$SHA"
           SRC="src/apps/desktop/release/win-unpacked"
           test -d "$SRC" || { find src/apps/desktop/release -maxdepth 2; exit 1; }
+          # Guard: der Stamp muss die echte Release-Version tragen — sonst
+          # spiegelt die Client-Pill wieder die Gateway-Version (stummer
+          # Fallback). Fail hier, statt ein falsch gelabeltes Artifact zu
+          # publishen.
+          STAMP="$SRC/resources/install-stamp.json"
+          test -f "$STAMP"
+          python -c "import json,sys; s=json.load(open(sys.argv[1],encoding='utf-8')); v=sys.argv[2]; sys.exit(0 if s.get('displayVersion')==v and s.get('baseVersion')==v else 1)" "$STAMP" "${TAG#v}" || { echo "UNERWARTETER Stamp (displayVersion/baseVersion != ${TAG#v}):"; cat "$STAMP"; exit 1; }
           OUT="hermes-light-$SHA.zip"
           powershell -NoProfile -Command "Compress-Archive -Path 'src/apps/desktop/release/win-unpacked/*' -DestinationPath '$OUT' -Force -ErrorAction Stop"
           test -f "$OUT"
