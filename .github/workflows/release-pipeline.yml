@@ -53,13 +53,15 @@ jobs:
           case "$LATEST" in
             *[!A-Za-z0-9._-]*) echo "unexpected upstream tag format: $LATEST"; exit 1 ;;
           esac
-          TARGET=$(gh api repos/NousResearch/hermes-agent/releases/latest --jq .target_commitish)
+          TARGET=$(gh api repos/NousResearch/hermes-agent/releases/latest --jq '.target_commitish // empty')
           git clone --depth 1 --branch "$LATEST" "$UPSTREAM_REPO" src
-          SHA=$(git -C src rev-parse --short HEAD)
+          # Feste SHA-Laenge: --short skaliert mit der Repo-Groesse, ein
+          # schwankender Suffix wuerde Release-Namen unerkennbar aendern.
+          SHA=$(git -C src rev-parse --short=8 HEAD)
           FULL=$(git -C src rev-parse HEAD)
           echo "tag=$LATEST" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "upstream tag: $LATEST | cloned HEAD: $FULL | release target_commitish: $TARGET"
+          echo "upstream tag: $LATEST | cloned HEAD: $FULL | release target_commitish: ${TARGET:0:12}"
           if [ -n "$TARGET" ] && [ "$FULL" != "$TARGET" ]; then
             echo "WARN: cloned HEAD differs from release target_commitish — supply-chain check manually"
           fi
@@ -72,7 +74,8 @@ jobs:
             echo "No release light-$SHA yet — will build."
           fi
 
-          PINNED=$(grep -E '^  UPSTREAM_TAG:' .github/workflows/light-build.yml | awk '{print $2}')
+          PINNED=$(awk '/^  UPSTREAM_TAG:/{print $2}' .github/workflows/light-build.yml)
+          test -n "$PINNED" || { echo "UPSTREAM_TAG pin not found in light-build.yml"; exit 1; }
           echo "pin=$PINNED" >> "$GITHUB_OUTPUT"
           echo "pinned=$PINNED, latest=$LATEST"
 
@@ -86,7 +89,9 @@ jobs:
 
       # restore-only: das Speichern passiert bewusst NACH dem erfolgreichen
       # Build (Save-Step unten), damit ein fehlgeschlagener Build keinen
-      # partiellen Cache unter dem neuen Key poisonen kann.
+      # partiellen Cache unter dem neuen Key poisonen kann. continue-on-error
+      # am Save-Step ist noetig, weil der Key nach einem Retry bereits
+      # existieren kann (Build ok, Publish failed).
       - name: Restore dependency caches
         if: steps.check.outputs.skip != 'true'
         uses: actions/cache/restore@v6
@@ -143,7 +148,7 @@ jobs:
           SRC="src/apps/desktop/release/win-unpacked"
           test -d "$SRC" || { find src/apps/desktop/release -maxdepth 2; exit 1; }
           OUT="hermes-light-$SHA.zip"
-          powershell -NoProfile -Command "Compress-Archive -Path 'src/apps/desktop/release/win-unpacked/*' -DestinationPath '$OUT' -Force"
+          powershell -NoProfile -Command "Compress-Archive -Path 'src/apps/desktop/release/win-unpacked/*' -DestinationPath '$OUT' -Force -ErrorAction Stop"
           test -f "$OUT"
           sha256sum "$OUT" > sha256sums.txt
           DIGEST=$(cut -d' ' -f1 sha256sums.txt)
