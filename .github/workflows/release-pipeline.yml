@@ -1,0 +1,155 @@
+name: release-pipeline
+
+# LLM-less release pipeline: poll upstream, build + publish the light client
+# when a new NousResearch release appears, and keep the UPSTREAM_TAG pin in
+# light-build.yml in sync (so the weekly check cron and the pin stay truthful).
+#
+# Schedule-based detection (GitHub cannot cross-trigger on another repo's
+# release), event-driven work: the tick itself is a seconds-cheap API check;
+# build+publish only run when light-<upstream-sha> does not exist yet.
+# Decision is based on the EXISTING RELEASE (not the pin), so a failed build
+# retries on the next tick automatically.
+#
+# A bump commit pushed with the default GITHUB_TOKEN does NOT trigger
+# light-build.yml (GitHub recursion guard) — intended: this workflow builds
+# itself instead of relying on the push.
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-pipeline
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: https://github.com/NousResearch/hermes-agent.git
+
+jobs:
+  pipeline:
+    name: check → bump → build → publish
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      ELECTRON_BUILDER_CACHE: ${{ github.workspace }}\.cache\electron-builder
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Determine latest upstream release + commit sha
+        id: check
+        shell: bash
+        run: |
+          LATEST=$(gh api repos/NousResearch/hermes-agent/releases/latest --jq .tag_name)
+          test -n "$LATEST"
+          git clone --depth 1 --branch "$LATEST" "$UPSTREAM_REPO" src
+          SHA=$(git -C src rev-parse --short HEAD)
+          echo "tag=$LATEST" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+          if gh release view "light-$SHA" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Release light-$SHA already exists — nothing to build."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "No release light-$SHA yet — will build."
+          fi
+
+          PINNED=$(grep -E '^  UPSTREAM_TAG:' .github/workflows/light-build.yml | awk '{print $2}')
+          echo "pin=$PINNED" >> "$GITHUB_OUTPUT"
+          echo "pinned=$PINNED, latest=$LATEST"
+
+      - name: Bump UPSTREAM_TAG + cache key in light-build.yml (if stale)
+        if: steps.check.outputs.pin != steps.check.outputs.tag
+        shell: bash
+        run: |
+          TAG="${{ steps.check.outputs.tag }}"
+          sed -i -E "s|^(  UPSTREAM_TAG:).*|\1 $TAG|" .github/workflows/light-build.yml
+          sed -i -E "s|(light-deps-v1-).*|\1$TAG|" .github/workflows/light-build.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .github/workflows/light-build.yml
+          git commit -m "bump upstream tag to $TAG (release-pipeline)"
+          git push origin main
+          echo "pin bumped to $TAG"
+
+      - name: Exclude build paths from Defender scanning
+        if: steps.check.outputs.skip != 'true'
+        shell: powershell
+        run: |
+          foreach ($p in @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP)) {
+            try { Add-MpPreference -ExclusionPath $p } catch { Write-Host "exclusion failed: $p" }
+          }
+
+      - name: Restore dependency caches
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            .cache/desktop-inputs
+            .cache/electron-builder
+          key: light-deps-v1-${{ steps.check.outputs.tag }}
+          restore-keys: |
+            light-deps-v1-
+
+      - uses: actions/setup-python@v7
+        if: steps.check.outputs.skip != 'true'
+        with:
+          python-version: '3.12'
+
+      - name: Prepare (deps, electron archive, native probe)
+        if: steps.check.outputs.skip != 'true'
+        shell: bash
+        run: |
+          SHA=$(git -C src rev-parse HEAD)
+          echo "building upstream commit $SHA"
+          python src/scripts/bundles/desktop.py \
+            --commit "$SHA" --variant light --prepare-only \
+            --work "$RUNNER_TEMP/desktop-job" --cache "$GITHUB_WORKSPACE/.cache/desktop-inputs"
+
+      - name: Build (light, dir target)
+        if: steps.check.outputs.skip != 'true'
+        shell: bash
+        run: |
+          python src/scripts/bundles/desktop.py \
+            --prepared "$RUNNER_TEMP/desktop-job/prepared.json" \
+            --variant light -- --dir
+
+      - name: Package + publish release (zip, sha256sums, notes)
+        if: steps.check.outputs.skip != 'true'
+        shell: bash
+        run: |
+          SRC="src/apps/desktop/release/win-unpacked"
+          test -d "$SRC" || { find src/apps/desktop/release -maxdepth 2; exit 1; }
+          TAG="${{ steps.check.outputs.tag }}"
+          SHA="${{ steps.check.outputs.sha }}"
+          OUT="hermes-light-$SHA.zip"
+          powershell -NoProfile -Command "Compress-Archive -Path 'src/apps/desktop/release/win-unpacked/*' -DestinationPath '$OUT' -Force"
+          test -f "$OUT"
+          sha256sum "$OUT" > sha256sums.txt
+          DIGEST=$(cut -d' ' -f1 sha256sums.txt)
+          echo "digest: $DIGEST"
+
+          if gh release view "light-$SHA" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "release light-$SHA exists (race) — nothing to publish"
+            exit 0
+          fi
+          gh release create "light-$SHA" "$OUT" sha256sums.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "hermes-light $SHA" \
+            --notes "Light/remote-only Windows client (win-unpacked, portable).
+          Upstream tag: $TAG (auto-built by release-pipeline).
+          SHA256: $DIGEST"
+
+      - name: Upload artifact (14-day mirror of the release asset)
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: hermes-light-zip
+          path: hermes-light-*.zip
+          compression-level: 0
+          retention-days: 14
