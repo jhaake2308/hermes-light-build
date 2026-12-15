@@ -117,10 +117,22 @@ jobs:
         shell: bash
         run: |
           # --tag statt --commit: BuildRequest leitet die Version dann aus dem
-          # Release-Tag ab (release_version -> 1.0.3) statt aus der pyproject
+          # Release-Tag ab (release_version -> 1.0.4) statt aus der pyproject
           # (0.0.0-Placeholder). Der Placeholder liess die Client-Versions-
           # anzeige im Remote-Modus auf die Gateway-Version zurueckfallen.
           # Genau eines von --tag/--commit ist erlaubt (desktop_prepare.py).
+          # Stable-Tags verlangen zusaetzlich einen Claim: RELEASE_CLAIM_TAG
+          # muss ein upstream-Attempt-Ref rc.<N>-v<version> sein (mit
+          # RELEASE_CLAIM_OBJECT = sein aufgeloestes Objekt). Wir nehmen den
+          # HOECHSTEN upstream-Versuch (der admission-Reihenfolge nach) und
+          # holen ihn in den Clone — echte Referenz, kein lokales Fake-Ref.
+          CLAIM=$(git -C src ls-remote --tags origin "refs/tags/rc.*-$TAG" \
+                    | grep -v '\^{}' | cut -f2 | sed 's#refs/tags/##' | sort -V | tail -1)
+          test -n "$CLAIM" || { echo "kein upstream-Attempt-Ref (rc.*) fuer $TAG"; exit 1; }
+          git -C src fetch --depth 1 origin "refs/tags/$CLAIM:refs/tags/$CLAIM"
+          export RELEASE_CLAIM_TAG="$CLAIM"
+          export RELEASE_CLAIM_OBJECT="$(git -C src rev-parse "refs/tags/$CLAIM")"
+          echo "claim: $CLAIM -> $RELEASE_CLAIM_OBJECT"
           python src/scripts/bundles/desktop.py \
             --tag "$TAG" --variant light --prepare-only \
             --work "$RUNNER_TEMP/desktop-job" --cache "$GITHUB_WORKSPACE/.cache/desktop-inputs"
