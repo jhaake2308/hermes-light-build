@@ -10,7 +10,7 @@ import re
 import sys
 import urllib.request
 
-RAW_YAML = "https://raw.githubusercontent.com/jhaake2308/hermes-light-build/main/.github/workflows/light-build.yml"
+RAW_TAG = "https://raw.githubusercontent.com/jhaake2308/hermes-light-build/main/upstream-tag.txt"
 RELEASES_API = "https://api.github.com/repos/NousResearch/hermes-agent/releases/latest"
 TIMEOUT = 30
 
@@ -22,9 +22,8 @@ def fetch(url: str) -> str:
 
 
 try:
-    yaml_text = fetch(RAW_YAML)
-    m = re.search(r"^  UPSTREAM_TAG:\s*(\S+)\s*$", yaml_text, re.MULTILINE)
-    pinned = m.group(1) if m else None
+    pinned_text = fetch(RAW_TAG)
+    pinned = pinned_text.strip().splitlines()[0].strip() if pinned_text.strip() else None
     latest = json.loads(fetch(RELEASES_API)).get("tag_name")
 except Exception as e:  # noqa: BLE001
     print(f"Update-Check fehlgeschlagen: {e}")

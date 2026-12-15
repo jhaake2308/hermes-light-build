@@ -20,7 +20,9 @@ permissions:
 
 env:
   UPSTREAM_REPO: https://github.com/NousResearch/hermes-agent.git
-  UPSTREAM_TAG: v1.0.3
+  # Der gebaute Tag kommt aus /upstream-tag.txt im Repo-Root (gepflegt von der
+  # release-pipeline; ein GITHUB_TOKEN darf keine Workflow-Dateien pushen,
+  # deshalb lebt der Pin in einer normalen Datei statt hier im YAML).
 
 jobs:
   smoke:
@@ -30,8 +32,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - uses: actions/checkout@v7
+      - name: Resolve upstream tag
+        id: tag
+        run: echo "tag=$(tr -d '[:space:]' < upstream-tag.txt)" >> "$GITHUB_OUTPUT"
+
       - name: Clone upstream tag (shallow)
-        run: git clone --depth 1 --branch "$UPSTREAM_TAG" "$UPSTREAM_REPO" src
+        run: git clone --depth 1 --branch "${{ steps.tag.outputs.tag }}" "$UPSTREAM_REPO" src
 
       - name: Assert light variant is a first-class option
         working-directory: src
@@ -60,6 +67,11 @@ jobs:
     env:
       ELECTRON_BUILDER_CACHE: ${{ github.workspace }}\.cache\electron-builder
     steps:
+      - uses: actions/checkout@v7
+      - name: Resolve upstream tag
+        id: tag
+        run: echo "tag=$(tr -d '[:space:]' < upstream-tag.txt)" >> "$GITHUB_OUTPUT"
+
       - name: Exclude build paths from Defender scanning
         shell: powershell
         run: |
@@ -73,7 +85,7 @@ jobs:
           path: |
             .cache/desktop-inputs
             .cache/electron-builder
-          key: light-deps-v1-v1.0.3
+          key: light-deps-v1-${{ steps.tag.outputs.tag }}
           restore-keys: |
             light-deps-v1-
 
@@ -83,7 +95,7 @@ jobs:
 
       - name: Clone upstream tag (shallow)
         shell: bash
-        run: git clone --depth 1 --branch "$UPSTREAM_TAG" "$UPSTREAM_REPO" src
+        run: git clone --depth 1 --branch "${{ steps.tag.outputs.tag }}" "$UPSTREAM_REPO" src
 
       - name: Prepare (deps, electron archive, native probe)
         shell: bash
