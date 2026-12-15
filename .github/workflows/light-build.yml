@@ -10,9 +10,10 @@ name: hermes-light-build
 # Windows build. Releases are built by bumping UPSTREAM_TAG below.
 
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/light-build.yml']
+  # Kein push-Trigger mehr: nach Force-Pushes wertet GitHub den paths-Filter
+  # ueber die gesamte Baum-Differenz aus (jeder Push baute dann). Releases
+  # baut die release-pipeline; dieser Workflow ist nur noch manueller
+  # Fallback (workflow_dispatch).
   workflow_dispatch:
 
 permissions:
@@ -70,6 +71,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Resolve upstream tag
         id: tag
+        shell: bash
         run: echo "tag=$(tr -d '[:space:]' < upstream-tag.txt)" >> "$GITHUB_OUTPUT"
 
       - name: Exclude build paths from Defender scanning
