@@ -76,8 +76,8 @@ jobs:
             echo "No release light-$SHA yet — will build."
           fi
 
-          PINNED=$(awk '/^  UPSTREAM_TAG:/{print $2}' .github/workflows/light-build.yml)
-          test -n "$PINNED" || { echo "UPSTREAM_TAG pin not found in light-build.yml"; exit 1; }
+          PINNED=$(tr -d '[:space:]' < upstream-tag.txt)
+          test -n "$PINNED" || { echo "upstream-tag.txt fehlt/leer"; exit 1; }
           echo "pin=$PINNED" >> "$GITHUB_OUTPUT"
           echo "pinned=$PINNED, latest=$LATEST"
 
@@ -193,18 +193,20 @@ jobs:
           Upstream tag: $TAG (auto-built by release-pipeline).
           SHA256: $DIGEST"
 
-      - name: Bump UPSTREAM_TAG + cache key in light-build.yml (after publish)
+      - name: Bump upstream-tag.txt (after publish)
         if: steps.check.outputs.pin != steps.check.outputs.tag
         env:
           TAG: ${{ steps.check.outputs.tag }}
         shell: bash
         run: |
-          # TAG ist formatvalidiert (check-Step) — sed-sicher.
-          sed -i -E "s|^(  UPSTREAM_TAG:).*|\1 $TAG|" .github/workflows/light-build.yml
-          sed -i -E "s|(light-deps-v1-).*|\1$TAG|" .github/workflows/light-build.yml
+          # Der Pin lebt in upstream-tag.txt (normale Datei): ein GITHUB_TOKEN
+          # darf Workflow-Dateien nicht pushen ("refusing to allow a GitHub
+          # App to create or update workflow"), Contents reichen hier. TAG ist
+          # formatvalidiert (check-Step).
+          printf '%s\n' "$TAG" > upstream-tag.txt
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add .github/workflows/light-build.yml
+          git add upstream-tag.txt
           git commit -m "bump upstream tag to $TAG (release-pipeline)"
           git push origin HEAD:"$GITHUB_REF_NAME"
           echo "pin bumped to $TAG"
