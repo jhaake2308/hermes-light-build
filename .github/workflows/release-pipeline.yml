@@ -1,8 +1,9 @@
 name: release-pipeline
 
 # LLM-less release pipeline: poll upstream, build + publish the light client
-# when a new NousResearch release appears, and keep the UPSTREAM_TAG pin in
-# light-build.yml in sync (so the weekly check cron and the pin stay truthful).
+# when a new NousResearch release appears, and keep the pin in
+# /upstream-tag.txt in sync (so the weekly check cron and the fallback
+# workflow light-build.yml stay truthful).
 #
 # Schedule-based detection (GitHub cannot cross-trigger on another repo's
 # release), event-driven work: the tick itself is a seconds-cheap API check;
@@ -10,11 +11,12 @@ name: release-pipeline
 # Decision is based on the EXISTING RELEASE (not the pin), so a failed build
 # retries on the next tick automatically.
 #
-# A bump commit pushed with the default GITHUB_TOKEN does NOT trigger
-# light-build.yml (GitHub recursion guard) — intended: this workflow builds
-# itself instead of relying on the push. The bump commit is pulled AFTER the
-# release is published, so a lying pin (tag bumped, build failed) can't
-# persist; the next tick re-bumps as long as the release is missing.
+# A bump commit pushed with the default GITHUB_TOKEN cannot touch workflow
+# files at all ("refusing to allow a GitHub App to create or update
+# workflow") — that is why the pin lives in upstream-tag.txt, a plain file
+# the token may push. The bump commit is pulled AFTER the release is
+# published, so a lying pin (tag bumped, build failed) can't persist; the
+# next tick re-bumps as long as the release is missing.
 
 on:
   schedule:

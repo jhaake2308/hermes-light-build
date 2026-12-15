@@ -5,9 +5,10 @@ name: hermes-light-build
 # upstream msix has a Windows 11 22H2 minVersion floor and is unsigned; this
 # client is Windows 10.
 #
-# Build trigger is deliberately PATH-RESTRICTED to this file: any other
-# commit (docs, updater scripts, publish workflow) must NOT start a ~90 min
-# Windows build. Releases are built by bumping UPSTREAM_TAG below.
+# Manual fallback ONLY (workflow_dispatch). Releases are built automatically
+# by .github/workflows/release-pipeline.yml (6h schedule). The pinned tag
+# lives in /upstream-tag.txt (a GITHUB_TOKEN cannot push workflow files, so
+# the pipeline bumps that file instead of this one).
 
 on:
   # Kein push-Trigger mehr: nach Force-Pushes wertet GitHub den paths-Filter
@@ -102,10 +103,18 @@ jobs:
       - name: Prepare (deps, electron archive, native probe)
         shell: bash
         run: |
-          SHA=$(git -C src rev-parse HEAD)
-          echo "building upstream commit $SHA"
+          # --tag + Claim identisch zur release-pipeline (sonst faellt die
+          # Version im Stamp auf 0.0.0 zurueck und die Client-Pill spiegelt
+          # das Backend; stable-Prep verlangt zusaetzlich den Claim).
+          TAG="${{ steps.tag.outputs.tag }}"
+          CLAIM=$(git -C src ls-remote --tags origin "refs/tags/rc.*-$TAG" \
+                    | grep -v '\^{}' | cut -f2 | sed 's#refs/tags/##' | sort -V | tail -1)
+          test -n "$CLAIM" || { echo "kein upstream-Attempt-Ref (rc.*) fuer $TAG"; exit 1; }
+          git -C src fetch --depth 1 origin "refs/tags/$CLAIM:refs/tags/$CLAIM"
+          export RELEASE_CLAIM_TAG="$CLAIM"
+          export RELEASE_CLAIM_OBJECT="$(git -C src rev-parse "refs/tags/$CLAIM")"
           python src/scripts/bundles/desktop.py \
-            --commit "$SHA" --variant light --prepare-only \
+            --tag "$TAG" --variant light --prepare-only \
             --work "$RUNNER_TEMP/desktop-job" --cache "$GITHUB_WORKSPACE/.cache/desktop-inputs"
 
       - name: Build (light, dir target)
@@ -120,7 +129,12 @@ jobs:
         run: |
           $src = "src/apps/desktop/release/win-unpacked"
           if (-not (Test-Path $src)) { Get-ChildItem -Recurse src/apps/desktop/release | Select-Object FullName; throw "win-unpacked not found" }
-          $sha = (git -C src rev-parse --short HEAD).Trim()
+          $stamp = "$src/resources/install-stamp.json"
+          if (-not (Test-Path $stamp)) { throw "install-stamp.json fehlt" }
+          $sv = (Get-Content $stamp -Raw | ConvertFrom-Json).displayVersion
+          $expected = (Get-Content upstream-tag.txt | ForEach-Object { $_.Trim() }) -replace '^v',''
+          if ($sv -ne $expected) { throw "Stamp displayVersion='$sv' != erwartet '$expected' (Placeholder-Fallback)" }
+          $sha = (git -C src rev-parse --short=8 HEAD).Trim()
           $out = "hermes-light-$sha.zip"
           Compress-Archive -Path "$src/*" -DestinationPath $out -Force
           "ARTIFACT_PATH=$out" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
