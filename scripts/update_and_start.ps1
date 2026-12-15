@@ -91,6 +91,23 @@ try {
     Remove-Item $tmp -Recurse -Force
     Set-Content -Path $Marker -Value "hermes-light-$newSha"
 
+    # State-Carry-Over: das userData-Verzeichnis ist pro Build-Commit isoliert
+    # (%APPDATA%\HermesLightCommit<sha7>) — ohne Kopie waere die Remote-URL/
+    # Auth nach jedem Update weg und muesste neu eingegeben werden. Wir
+    # kopieren nur, wenn das NEUE userData-Dir noch nicht existiert (der App-
+    # Erststart erzeugt es sonst frisch).
+    $oldData = Join-Path $env:APPDATA ("HermesLightCommit" + $curSha.Substring(0, [Math]::Min(7, $curSha.Length)))
+    $newData = Join-Path $env:APPDATA ("HermesLightCommit" + $newSha.Substring(0, [Math]::Min(7, $newSha.Length)))
+    if ((Test-Path $oldData) -and -not (Test-Path $newData)) {
+        New-Item -ItemType Directory -Path $newData -Force | Out-Null
+        foreach ($f in 'connection.json', 'active-profile.json', 'backend-ownership.json') {
+            if (Test-Path (Join-Path $oldData $f)) {
+                Copy-Item (Join-Path $oldData $f) (Join-Path $newData $f) -Force
+            }
+        }
+        Log "state carry-over: $curSha -> $newSha"
+    }
+
     # alte Instanz stoppen — nur Prozesse, deren EXE unter $Root liegt
     Get-Process -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and $_.Path.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) } |
