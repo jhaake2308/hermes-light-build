@@ -91,28 +91,41 @@ try {
     Remove-Item $tmp -Recurse -Force
     Set-Content -Path $Marker -Value "hermes-light-$newSha"
 
-    # State-Carry-Over: das userData-Verzeichnis ist pro Build-Commit isoliert
-    # (%APPDATA%\HermesLightCommit<sha7>) — ohne Kopie waere die Remote-URL/
-    # Auth nach jedem Update weg und muesste neu eingegeben werden. Wir
-    # kopieren nur, wenn das NEUE userData-Dir noch nicht existiert (der App-
-    # Erststart erzeugt es sonst frisch).
-    $oldData = Join-Path $env:APPDATA ("HermesLightCommit" + $curSha.Substring(0, [Math]::Min(7, $curSha.Length)))
-    $newData = Join-Path $env:APPDATA ("HermesLightCommit" + $newSha.Substring(0, [Math]::Min(7, $newSha.Length)))
-    if ((Test-Path $oldData) -and -not (Test-Path $newData)) {
-        New-Item -ItemType Directory -Path $newData -Force | Out-Null
-        foreach ($f in 'connection.json', 'active-profile.json', 'backend-ownership.json') {
-            if (Test-Path (Join-Path $oldData $f)) {
-                Copy-Item (Join-Path $oldData $f) (Join-Path $newData $f) -Force
-            }
-        }
-        Log "state carry-over: $curSha -> $newSha"
-    }
-
-    # alte Instanz stoppen — nur Prozesse, deren EXE unter $Root liegt
+    # alte Instanz stoppen — nur Prozesse, deren EXE unter $Root liegt. Vor
+    # dem State-Carry-Over: eine laufende App koennte sonst nochmal in
+    # connection.json schreiben und die Kopie veralten lassen.
     Get-Process -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and $_.Path.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) } |
         Stop-Process -Force
     Start-Sleep -Seconds 2
+
+    # State-Carry-Over: das userData-Verzeichnis ist pro Build-Commit isoliert
+    # (%APPDATA%\HermesLightCommit<sha7>) — ohne Kopie waere die Remote-URL/
+    # Auth nach jedem Update weg und muesste neu eingegeben werden. Kopiert
+    # wird nur, wenn das NEUE userData-Dir noch nicht existiert (der App-
+    # Erststart erzeugt es sonst frisch). Non-fatal kapselt: ein halb
+    # angelegtes neues Dir wird bei Fehler wieder entfernt, damit der naechste
+    # Lauf es nicht als 'schon vorhanden' ueberspringt.
+    $oldData = Join-Path $env:APPDATA ("HermesLightCommit" + $curSha.Substring(0, [Math]::Min(7, $curSha.Length)))
+    $newData = Join-Path $env:APPDATA ("HermesLightCommit" + $newSha.Substring(0, [Math]::Min(7, $newSha.Length)))
+    try {
+        if (Test-Path $oldData) {
+            if (-not (Test-Path $newData)) {
+                New-Item -ItemType Directory -Path $newData -Force | Out-Null
+                foreach ($f in 'connection.json', 'active-profile.json', 'backend-ownership.json') {
+                    if (Test-Path (Join-Path $oldData $f)) {
+                        Copy-Item (Join-Path $oldData $f) (Join-Path $newData $f) -Force
+                    }
+                }
+                Log "state carry-over: $curSha -> $newSha"
+            }
+        } else {
+            Log "kein altes userData ($oldData) gefunden — vermutlich Erstinstallation, kein Carry-Over"
+        }
+    } catch {
+        Log "WARNUNG carry-over fehlgeschlagen: $($_.Exception.Message)"
+        if (Test-Path $newData) { Remove-Item $newData -Recurse -Force -ErrorAction SilentlyContinue }
+    }
 
     Log "updated: $curSha -> $newSha - starte neue Version"
     Start-Client $dest
