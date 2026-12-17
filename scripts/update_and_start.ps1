@@ -1,4 +1,4 @@
-# update_and_start.ps1 — Hermes light client: silent auto-update + start.
+# update_and_start.ps1 - Hermes light client: silent auto-update + start.
 #
 # Lives NEXT TO the hermes-light-<sha> folders. On every start it compares
 # the installed build (folder name, pinned via current.txt) against the
@@ -11,6 +11,9 @@
 # - verify: downloaded zip is checked against the release sha256sums.txt
 # - no elevation, no background process, one GitHub request per start
 # - everything logged to update_log.txt next to the folders
+# - ASCII-ONLY on purpose: Windows PowerShell 5.1 reads BOM-less files as
+#   ANSI; a UTF-8 em-dash inside a string then looks like a closing quote
+#   and breaks the parser. Keep this file 100% ASCII.
 
 $ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Stop'
@@ -38,7 +41,7 @@ function Get-CurrentDir {
 }
 
 function Get-ClientExe([string]$dir) {
-    # Die Binary heißt nicht fix "Hermes.exe", sondern hermes-light-<sha>.exe —
+    # Die Binary heisst nicht fix "Hermes.exe", sondern hermes-light-<sha>.exe -
     # die groesste .exe im Ordner ist die Haupt-Binary.
     $exe = Get-ChildItem $dir -Filter '*.exe' |
         Sort-Object Length -Descending | Select-Object -First 1
@@ -91,7 +94,7 @@ try {
     Remove-Item $tmp -Recurse -Force
     Set-Content -Path $Marker -Value "hermes-light-$newSha"
 
-    # alte Instanz stoppen — nur Prozesse, deren EXE unter $Root liegt. Vor
+    # alte Instanz stoppen - nur Prozesse, deren EXE unter $Root liegt. Vor
     # dem State-Carry-Over: eine laufende App koennte sonst nochmal in
     # connection.json schreiben und die Kopie veralten lassen.
     Get-Process -ErrorAction SilentlyContinue |
@@ -100,10 +103,10 @@ try {
     Start-Sleep -Seconds 2
 
     # State-Carry-Over: das userData-Verzeichnis ist pro Build-Commit isoliert
-    # (%APPDATA%\HermesLightCommit<sha7>) — ohne Kopie waere die Remote-URL/
+    # (%APPDATA%\HermesLightCommit<sha7>) - ohne Kopie waere die Remote-URL/
     # Auth nach jedem Update weg und muesste neu eingegeben werden. Kopiert
     # wird nur, wenn das NEUE userData-Dir noch nicht existiert (der App-
-    # Erststart erzeugt es sonst frisch). Non-fatal kapselt: ein halb
+    # Erststart erzeugt es sonst frisch). Non-fatal gekapselt: ein halb
     # angelegtes neues Dir wird bei Fehler wieder entfernt, damit der naechste
     # Lauf es nicht als 'schon vorhanden' ueberspringt.
     $oldData = Join-Path $env:APPDATA ("HermesLightCommit" + $curSha.Substring(0, [Math]::Min(7, $curSha.Length)))
@@ -120,7 +123,7 @@ try {
                 Log "state carry-over: $curSha -> $newSha"
             }
         } else {
-            Log "kein altes userData ($oldData) gefunden — vermutlich Erstinstallation, kein Carry-Over"
+            Log "kein altes userData ($oldData) gefunden - vermutlich Erstinstallation, kein Carry-Over"
         }
     } catch {
         Log "WARNUNG carry-over fehlgeschlagen: $($_.Exception.Message)"
