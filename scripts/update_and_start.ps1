@@ -14,6 +14,15 @@
 # - ASCII-ONLY on purpose: Windows PowerShell 5.1 reads BOM-less files as
 #   ANSI; a UTF-8 em-dash inside a string then looks like a closing quote
 #   and breaks the parser. Keep this file 100% ASCII.
+#
+# Shortcuts: we deliberately do NOT create or maintain any Start Menu /
+# Desktop shortcuts. The .exe name AND folder change with every release
+# (hermes-light-<sha>), so a shortcut pointing at the .exe would silently
+# launch an outdated build, bypassing this updater. Create them manually,
+# pointing at this script - it stays valid across all updates:
+#
+#   powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Minimized
+#     -File "C:\path\to\hermes\update_and_start.ps1"
 
 $ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Stop'
