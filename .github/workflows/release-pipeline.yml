@@ -50,15 +50,15 @@ jobs:
         run: |
           LATEST=$(gh api repos/NousResearch/hermes-agent/releases/latest --jq .tag_name)
           test -n "$LATEST"
-          # Tag kommt aus einem fremden Repo: Format hart validieren, bevor er
-          # irgendwo interpoliert oder in sed/git landet.
+          # The tag comes from a foreign repo: validate the format strictly
+          # before it gets interpolated anywhere or lands in sed/git.
           case "$LATEST" in
             *[!A-Za-z0-9._-]*) echo "unexpected upstream tag format: $LATEST"; exit 1 ;;
           esac
           TARGET=$(gh api repos/NousResearch/hermes-agent/releases/latest --jq '.target_commitish // empty')
           git clone --depth 1 --branch "$LATEST" "$UPSTREAM_REPO" src
-          # Feste SHA-Laenge: --short skaliert mit der Repo-Groesse, ein
-          # schwankender Suffix wuerde Release-Namen unerkennbar aendern.
+          # Fixed SHA length: --short scales with repo size, a varying
+          # suffix would silently change release names.
           SHA=$(git -C src rev-parse --short=8 HEAD)
           FULL=$(git -C src rev-parse HEAD)
           VER="${LATEST#v}"
@@ -79,7 +79,7 @@ jobs:
           fi
 
           PINNED=$(tr -d '[:space:]' < upstream-tag.txt)
-          test -n "$PINNED" || { echo "upstream-tag.txt fehlt/leer"; exit 1; }
+          test -n "$PINNED" || { echo "upstream-tag.txt missing/empty"; exit 1; }
           echo "pin=$PINNED" >> "$GITHUB_OUTPUT"
           echo "pinned=$PINNED, latest=$LATEST"
 
@@ -91,11 +91,11 @@ jobs:
             try { Add-MpPreference -ExclusionPath $p } catch { Write-Host "exclusion failed: $p" }
           }
 
-      # restore-only: das Speichern passiert bewusst NACH dem erfolgreichen
-      # Build (Save-Step unten), damit ein fehlgeschlagener Build keinen
-      # partiellen Cache unter dem neuen Key poisonen kann. continue-on-error
-      # am Save-Step ist noetig, weil der Key nach einem Retry bereits
-      # existieren kann (Build ok, Publish failed).
+      # restore-only: saving deliberately happens AFTER the successful
+      # build (save step below), so a failed build cannot poison a partial
+      # cache under the new key. continue-on-error on the save step is
+      # needed because after a retry the key may already exist
+      # (build ok, publish failed).
       - name: Restore dependency caches
         if: steps.check.outputs.skip != 'true'
         uses: actions/cache/restore@v6
@@ -118,19 +118,19 @@ jobs:
           TAG: ${{ steps.check.outputs.tag }}
         shell: bash
         run: |
-          # --tag statt --commit: BuildRequest leitet die Version dann aus dem
-          # Release-Tag ab (release_version -> 1.0.4) statt aus der pyproject
-          # (0.0.0-Placeholder). Der Placeholder liess die Client-Versions-
-          # anzeige im Remote-Modus auf die Gateway-Version zurueckfallen.
-          # Genau eines von --tag/--commit ist erlaubt (desktop_prepare.py).
-          # Stable-Tags verlangen zusaetzlich einen Claim: RELEASE_CLAIM_TAG
-          # muss ein upstream-Attempt-Ref rc.<N>-v<version> sein (mit
-          # RELEASE_CLAIM_OBJECT = sein aufgeloestes Objekt). Wir nehmen den
-          # HOECHSTEN upstream-Versuch (der admission-Reihenfolge nach) und
-          # holen ihn in den Clone — echte Referenz, kein lokales Fake-Ref.
+          # --tag instead of --commit: BuildRequest then derives the version
+          # from the release tag (release_version -> 1.0.4) instead of the
+          # pyproject placeholder (0.0.0). The placeholder let the client
+          # version display in remote mode fall back to the gateway version.
+          # Exactly one of --tag/--commit is allowed (desktop_prepare.py).
+          # Stable tags additionally require a claim: RELEASE_CLAIM_TAG
+          # must be an upstream attempt ref rc.<N>-v<version> (with
+          # RELEASE_CLAIM_OBJECT = its resolved object). We take the
+          # HIGHEST upstream attempt (in admission order) and fetch it
+          # into the clone - a genuine reference, not a local fake ref.
           CLAIM=$(git -C src ls-remote --tags origin "refs/tags/rc.*-$TAG" \
                     | grep -v '\^{}' | cut -f2 | sed 's#refs/tags/##' | sort -V | tail -1)
-          test -n "$CLAIM" || { echo "kein upstream-Attempt-Ref (rc.*) fuer $TAG"; exit 1; }
+          test -n "$CLAIM" || { echo "no upstream attempt ref (rc.*) for $TAG"; exit 1; }
           git -C src fetch --depth 1 origin "refs/tags/$CLAIM:refs/tags/$CLAIM"
           export RELEASE_CLAIM_TAG="$CLAIM"
           export RELEASE_CLAIM_OBJECT="$(git -C src rev-parse "refs/tags/$CLAIM")"
@@ -143,8 +143,8 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         shell: bash
         run: |
-          # Die Version steckt im prepared Request (--tag wurde bereits im
-          # Prepare-Step gesetzt); hier nur noch Variant + Builder-Args.
+          # The version is already in the prepared request (--tag was set
+          # in the prepare step); only variant + builder args here.
           python src/scripts/bundles/desktop.py \
             --prepared "$RUNNER_TEMP/desktop-job/prepared.json" \
             --variant light -- --dir
@@ -166,17 +166,17 @@ jobs:
           SHA: ${{ steps.check.outputs.sha }}
         shell: bash
         run: |
-          # TAG ist formatvalidiert (check-Step), SHA ist git-Output.
+          # TAG is format-validated (check step), SHA comes from git output.
           test -n "$TAG" && test -n "$SHA"
           SRC="src/apps/desktop/release/win-unpacked"
           test -d "$SRC" || { find src/apps/desktop/release -maxdepth 2; exit 1; }
-          # Guard: der Stamp muss die echte Release-Version tragen — sonst
-          # spiegelt die Client-Pill wieder die Gateway-Version (stummer
-          # Fallback). Fail hier, statt ein falsch gelabeltes Artifact zu
-          # publishen.
+          # Guard: the stamp must carry the real release version - otherwise
+          # the client pill mirrors the gateway version again (silent
+          # fallback). Fail here instead of publishing a mislabelled
+          # artifact.
           STAMP="$SRC/resources/install-stamp.json"
           test -f "$STAMP"
-          python -c "import json,sys; s=json.load(open(sys.argv[1],encoding='utf-8')); v=sys.argv[2]; sys.exit(0 if s.get('displayVersion')==v and s.get('baseVersion')==v else 1)" "$STAMP" "${TAG#v}" || { echo "UNERWARTETER Stamp (displayVersion/baseVersion != ${TAG#v}):"; cat "$STAMP"; exit 1; }
+          python -c "import json,sys; s=json.load(open(sys.argv[1],encoding='utf-8')); v=sys.argv[2]; sys.exit(0 if s.get('displayVersion')==v and s.get('baseVersion')==v else 1)" "$STAMP" "${TAG#v}" || { echo "UNEXPECTED stamp (displayVersion/baseVersion != ${TAG#v}):"; cat "$STAMP"; exit 1; }
           OUT="hermes-light-$SHA.zip"
           powershell -NoProfile -Command "Compress-Archive -Path 'src/apps/desktop/release/win-unpacked/*' -DestinationPath '$OUT' -Force -ErrorAction Stop"
           test -f "$OUT"
@@ -201,10 +201,10 @@ jobs:
           TAG: ${{ steps.check.outputs.tag }}
         shell: bash
         run: |
-          # Der Pin lebt in upstream-tag.txt (normale Datei): ein GITHUB_TOKEN
-          # darf Workflow-Dateien nicht pushen ("refusing to allow a GitHub
-          # App to create or update workflow"), Contents reichen hier. TAG ist
-          # formatvalidiert (check-Step).
+          # The pin lives in upstream-tag.txt (a plain file): a GITHUB_TOKEN
+          # cannot push workflow files ("refusing to allow a GitHub App to
+          # create or update workflow"), Contents permission is enough here.
+          # TAG is format-validated (check step).
           printf '%s\n' "$TAG" > upstream-tag.txt
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"

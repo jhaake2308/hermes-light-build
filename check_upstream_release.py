@@ -26,17 +26,17 @@ try:
     pinned = pinned_text.strip().splitlines()[0].strip() if pinned_text.strip() else None
     latest = json.loads(fetch(RELEASES_API)).get("tag_name")
 except Exception as e:  # noqa: BLE001
-    print(f"Update-Check fehlgeschlagen: {e}")
+    print(f"Update check failed: {e}")
     sys.exit(2)
 
 if not pinned or not latest:
-    print(f"Update-Check unvollstaendig: pinned={pinned!r}, latest={latest!r}")
+    print(f"Update check incomplete: pinned={pinned!r}, latest={latest!r}")
     sys.exit(2)
 
 if pinned == latest:
-    print(f"Light-Client aktuell: {pinned} (upstream latest = {latest})")
+    print(f"Light client up to date: {pinned} (upstream latest = {latest})")
     sys.exit(0)
 
-print(f"Neues upstream-Release: {latest} (Workflow pinnt {pinned}). "
-      f"Light-Rebuild moeglich: Tag in light-build.yml heben + Push triggert Run.")
+print(f"New upstream release: {latest} (workflow pins {pinned}). "
+      f"Light rebuild: bump upstream-tag.txt; the release-pipeline builds and publishes it.")
 sys.exit(1)

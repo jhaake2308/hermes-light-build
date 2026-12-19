@@ -65,11 +65,11 @@ EXISTING installation. For a first-time install:
 }
 
 function Get-ClientExe([string]$dir) {
-    # Die Binary heisst nicht fix "Hermes.exe", sondern hermes-light-<sha>.exe -
-    # die groesste .exe im Ordner ist die Haupt-Binary.
+    # The binary is NOT a fixed "Hermes.exe" but hermes-light-<sha>.exe -
+    # the largest .exe in the folder is the main binary.
     $exe = Get-ChildItem $dir -Filter '*.exe' |
         Sort-Object Length -Descending | Select-Object -First 1
-    if (-not $exe) { throw "keine .exe in $dir gefunden" }
+    if (-not $exe) { throw "no .exe found in $dir" }
     return $exe.FullName
 }
 
@@ -86,19 +86,19 @@ try {
     $newSha = ($rel.tag_name) -replace '^light-', ''
 
     if ($newSha -eq $curSha) {
-        # Marker nachziehen, falls er (z.B. nach manueller Installation) fehlt
+        # Write the marker if it is missing (e.g. after a manual installation)
         if (-not (Test-Path $Marker)) {
             Set-Content -Path $Marker -Value (Split-Path $cur -Leaf)
         }
-        Log "aktuell ($curSha) - starte"
+        Log "up to date ($curSha) - starting"
         Start-Client $cur
         exit 0
     }
 
-    Log "Update $curSha -> ${newSha}: lade herunter"
+    Log "update $curSha -> ${newSha}: downloading"
     $asset = $rel.assets | Where-Object { $_.name -eq "hermes-light-$newSha.zip" }
     $sums  = $rel.assets | Where-Object { $_.name -eq 'sha256sums.txt' }
-    if (-not $asset -or -not $sums) { throw "Release $($rel.tag_name) hat keine erwarteten Assets" }
+    if (-not $asset -or -not $sums) { throw "release $($rel.tag_name) is missing the expected assets" }
 
     $tmp = Join-Path $env:TEMP 'hermes-light-update'
     if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
@@ -109,7 +109,7 @@ try {
 
     $expected = ((Get-Content (Join-Path $tmp 'sha256sums.txt') | Select-Object -First 1) -split '\s+')[0].Trim().ToLower()
     $actual   = (Get-FileHash (Join-Path $tmp $asset.name) -Algorithm SHA256).Hash.ToLower()
-    if ($expected -ne $actual) { throw "SHA256-Mismatch: $actual != $expected - Download verworfen" }
+    if ($expected -ne $actual) { throw "SHA256 mismatch: $actual != $expected - download discarded" }
 
     Expand-Archive -Path (Join-Path $tmp $asset.name) -DestinationPath (Join-Path $tmp 'unpacked')
     $dest = Join-Path $Root "hermes-light-$newSha"
@@ -118,21 +118,21 @@ try {
     Remove-Item $tmp -Recurse -Force
     Set-Content -Path $Marker -Value "hermes-light-$newSha"
 
-    # alte Instanz stoppen - nur Prozesse, deren EXE unter $Root liegt. Vor
-    # dem State-Carry-Over: eine laufende App koennte sonst nochmal in
-    # connection.json schreiben und die Kopie veralten lassen.
+    # Stop the old instance - only processes whose EXE lives under $Root.
+    # Before the state carry-over: a running app could otherwise still
+    # write to connection.json and stale the copy.
     Get-Process -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and $_.Path.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) } |
         Stop-Process -Force
     Start-Sleep -Seconds 2
 
-    # State-Carry-Over: das userData-Verzeichnis ist pro Build-Commit isoliert
-    # (%APPDATA%\HermesLightCommit<sha7>) - ohne Kopie waere die Remote-URL/
-    # Auth nach jedem Update weg und muesste neu eingegeben werden. Kopiert
-    # wird nur, wenn das NEUE userData-Dir noch nicht existiert (der App-
-    # Erststart erzeugt es sonst frisch). Non-fatal gekapselt: ein halb
-    # angelegtes neues Dir wird bei Fehler wieder entfernt, damit der naechste
-    # Lauf es nicht als 'schon vorhanden' ueberspringt.
+    # State carry-over: the userData directory is isolated per build commit
+    # (%APPDATA%\HermesLightCommit<sha7>) - without a copy the remote URL/
+    # auth would be lost on every update and had to be re-entered. Only
+    # copied when the NEW userData dir does not exist yet (the app's first
+    # start would create it fresh). Wrapped non-fatal: a half-created new
+    # dir is removed again on error, so the next run does not skip the
+    # carry-over as 'already there'.
     $oldData = Join-Path $env:APPDATA ("HermesLightCommit" + $curSha.Substring(0, [Math]::Min(7, $curSha.Length)))
     $newData = Join-Path $env:APPDATA ("HermesLightCommit" + $newSha.Substring(0, [Math]::Min(7, $newSha.Length)))
     try {
@@ -147,19 +147,19 @@ try {
                 Log "state carry-over: $curSha -> $newSha"
             }
         } else {
-            Log "kein altes userData ($oldData) gefunden - vermutlich Erstinstallation, kein Carry-Over"
+            Log "no old userData ($oldData) found - probably a first install, no carry-over"
         }
     } catch {
-        Log "WARNUNG carry-over fehlgeschlagen: $($_.Exception.Message)"
+        Log "WARNING carry-over failed: $($_.Exception.Message)"
         if (Test-Path $newData) { Remove-Item $newData -Recurse -Force -ErrorAction SilentlyContinue }
     }
 
-    Log "updated: $curSha -> $newSha - starte neue Version"
+    Log "updated: $curSha -> $newSha - starting new version"
     Start-Client $dest
     exit 0
 }
 catch {
-    Log "FEHLER: $($_.Exception.Message)"
+    Log "ERROR: $($_.Exception.Message)"
     if ($cur -and (Get-ChildItem $cur -Filter '*.exe' -ErrorAction SilentlyContinue)) {
         Start-Client $cur
         exit 0
