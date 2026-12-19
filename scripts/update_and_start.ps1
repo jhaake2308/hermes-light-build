@@ -126,13 +126,16 @@ try {
         Stop-Process -Force
     Start-Sleep -Seconds 2
 
-    # State carry-over: the userData directory is isolated per build commit
-    # (%APPDATA%\HermesLightCommit<sha7>) - without a copy the remote URL/
-    # auth would be lost on every update and had to be re-entered. Only
-    # copied when the NEW userData dir does not exist yet (the app's first
-    # start would create it fresh). Wrapped non-fatal: a half-created new
-    # dir is removed again on error, so the next run does not skip the
-    # carry-over as 'already there'.
+    # State carry-over (LEGACY COMMIT BUILDS ONLY): those isolated their
+    # userData dir per build commit (%APPDATA%\HermesLightCommit<sha7>) and
+    # needed connection.json/active-profile.json/backend-ownership.json
+    # copied across updates. Since the --tag builds (13.12.) there is no
+    # data-dir suffix at all: all tag builds share %APPDATA%\Hermes and
+    # settings survive updates natively, so this branch normally just logs
+    # 'nothing to carry over'. Only copied when the NEW userData dir does
+    # not exist yet (the app's first start would create it fresh). Wrapped
+    # non-fatal: a half-created new dir is removed again on error, so the
+    # next run does not skip the carry-over as 'already there'.
     $oldData = Join-Path $env:APPDATA ("HermesLightCommit" + $curSha.Substring(0, [Math]::Min(7, $curSha.Length)))
     $newData = Join-Path $env:APPDATA ("HermesLightCommit" + $newSha.Substring(0, [Math]::Min(7, $newSha.Length)))
     try {
@@ -147,7 +150,7 @@ try {
                 Log "state carry-over: $curSha -> $newSha"
             }
         } else {
-            Log "no old userData ($oldData) found - probably a first install, no carry-over"
+            Log "no legacy commit-build userData ($oldData) - nothing to carry over"
         }
     } catch {
         Log "WARNING carry-over failed: $($_.Exception.Message)"
