@@ -35,7 +35,22 @@ function Get-CurrentDir {
                  Sort-Object LastWriteTime -Descending | Select-Object -First 1).Name
     }
     if (-not $name -or -not (Test-Path (Join-Path $Root $name))) {
-        throw "keine hermes-light-* Installation neben dem Skript gefunden"
+        throw @"
+No hermes-light-* installation found next to this script.
+
+This script is an auto-updater, not an installer: it updates and starts an
+EXISTING installation. For a first-time install:
+
+1. Open https://github.com/jhaake2308/hermes-light-build/releases/latest
+2. Download hermes-light-<sha>.zip and sha256sums.txt (no account needed)
+3. Verify the zip hash against sha256sums.txt
+4. Unpack it so the folder hermes-light-<sha> sits DIRECTLY next to this
+   script, i.e. the .exe is at:
+   ${Root}\hermes-light-<sha>\hermes-light-<sha>.exe
+   If your unzip tool created a nested 'hermes-light-<sha>\hermes-light-<sha>'
+   folder, move the inner one up one level.
+5. Run this script again - it pins the version and starts the client.
+"@
     }
     return (Join-Path $Root $name)
 }

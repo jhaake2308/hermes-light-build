@@ -12,12 +12,28 @@ GitHub makes that convenient. Use at your own risk.
 - A GitHub Actions pipeline that builds the upstream `--variant light` desktop
   client (`win-unpacked`, portable EXE, no installer) whenever a new upstream
   release is published, and attaches it to this repo's Releases.
-- A small PowerShell launcher (`scripts/update_and_start.ps1` +
-  `scripts/start_hermes.vbs`) that on every start checks the latest release,
-  updates the local installation (with SHA-256 verification), and starts the
-  client. Fail-open: on any error it just starts the installed version.
+- A small PowerShell launcher (`scripts/update_and_start.ps1`) that on every
+  start checks the latest release, updates the local installation (with
+  SHA-256 verification), and starts the client. Fail-open: on any error it
+  just starts the installed version.
 - The client is a **thin GUI shell only** — all agent logic runs on a remote
   gateway you configure yourself. It ships no local runtime/backend.
+
+## First-time install
+
+The launcher is an **auto-updater, not an installer**: it expects an existing
+`hermes-light-<sha>` folder next to the script and errors out cleanly if
+there is none. To install fresh:
+
+1. Download `hermes-light-<sha>.zip` (plus `sha256sums.txt`) from
+   [the latest release](https://github.com/jhaake2308/hermes-light-build/releases/latest)
+   — no GitHub account needed.
+2. Unpack it so the `hermes-light-<sha>` folder sits **directly next to**
+   `update_and_start.ps1`. If your unzip tool nests it
+   (`hermes-light-<sha>\hermes-light-<sha>`), move the inner folder up one
+   level. Verify the zip against `sha256sums.txt` before running anything.
+3. Run `update_and_start.ps1`. It pins the version (`current.txt`) and starts
+   the client; from then on it updates by itself on every start.
 
 ## Security model, in plain words
 
